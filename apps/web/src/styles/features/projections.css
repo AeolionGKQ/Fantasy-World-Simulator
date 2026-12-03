@@ -437,6 +437,93 @@
     flex: none;
   }
 
+  /* The last 整理背包 result: green, so it is noticed even when nothing was thrown away. */
+  .curation-result {
+    margin: 12px 0 4px;
+    padding: 14px 16px;
+    background: var(--success-soft);
+    border: 1px solid var(--success-line);
+    border-radius: var(--radius-md);
+  }
+
+  .curation-result-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .curation-result-heading > strong {
+    color: var(--success);
+  }
+
+  .curation-result p {
+    margin-top: 4px;
+  }
+
+  .curation-result ul {
+    margin-top: 6px;
+    padding: 0;
+    list-style: none;
+  }
+
+  .curation-result li + li {
+    margin-top: 4px;
+  }
+
+  .curation-result li span {
+    margin-left: 8px;
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+
+  /* 已丢弃的物品, folded at the bottom of the inventory tab. */
+  .discarded-items {
+    margin-top: 24px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+
+  .discarded-items > summary {
+    cursor: pointer;
+    font-weight: 700;
+  }
+
+  .discarded-items > .muted-copy {
+    margin-top: 6px;
+    font-size: var(--text-xs);
+  }
+
+  .discarded-items ul {
+    margin-top: 8px;
+    padding: 0;
+    list-style: none;
+  }
+
+  .discarded-items li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px 4px;
+    border-bottom: 1px dashed var(--line);
+  }
+
+  .discarded-items li:last-child {
+    border-bottom: 0;
+  }
+
+  .discarded-items li small {
+    display: block;
+    color: var(--muted);
+  }
+
+  .discarded-items li > button {
+    flex: none;
+    min-height: 34px;
+    padding: 4px 14px;
+  }
+
   /* Count and power, then the discard button, on the right of each row. */
   .item-side {
     flex: none;

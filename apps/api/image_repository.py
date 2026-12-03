@@ -153,6 +153,9 @@ class ImageRepository:
             manifest = load_revision_manifest(connection, state["content_revision_id"])
             prompt_documents = [{key: value for key, value in document.items() if key != "raw_bytes"}
                                 for document in documents]
+            # Discarded items are out of the story, so out of the picture too.
+            state = {key: value for key, value in state.items()
+                     if key not in ("discarded_items", "restored_item_ids", "discarded_item_ids")}
             frozen = {"state": state, "turn": dict(turn), "version": dict(version),
                       "early_summaries": [item for item in history if item["projection"] == "summary"],
                       "recent_full_turns": [item for item in history if item["projection"] == "full"],

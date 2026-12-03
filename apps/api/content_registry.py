@@ -643,6 +643,9 @@ class ContentRegistry:
         quest_context = self.select_quests(state, location_nodes, revision_quests)
         visible_quest_ids = {item["id"] for item in quest_context}
         prompt_state = json.loads(json.dumps(state, ensure_ascii=False))
+        # Discarded items are out of the story until the player restores one.
+        for key in ("discarded_items", "restored_item_ids", "discarded_item_ids"):
+            prompt_state.pop(key, None)
         prompt_state["regional_quests"] = {
             quest_id: quest for quest_id, quest in prompt_state.get("regional_quests", {}).items()
             if quest_id in visible_quest_ids

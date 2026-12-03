@@ -1156,6 +1156,8 @@ class FantasySimulatorHandler(BaseHTTPRequestHandler):
                 return 200, self.app.story.delete_memory(save_id, parts[4]), {}
             if len(parts) == 6 and parts[3] == "inventory" and parts[5] == "discard" and method == "POST":
                 return 200, self.app.story.discard_item(save_id, parts[4], self._read_json()), {}
+            if len(parts) == 6 and parts[3] == "inventory" and parts[5] == "restore" and method == "POST":
+                return 200, self.app.story.restore_item(save_id, parts[4], self._read_json()), {}
             if len(parts) == 4 and parts[3] == "inventory-curations" and method == "POST":
                 job, created = self.app.story.create_inventory_curation_job(save_id, self._read_json())
                 if created: self.app.schedule_narrative(save_id, job["id"])

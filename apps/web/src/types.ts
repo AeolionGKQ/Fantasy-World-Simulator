@@ -699,8 +699,17 @@ export interface InventoryItem {
   source: string;
 }
 
+/** An item thrown away by the player or by the inventory cleanup; out of the story until restored. */
+export interface DiscardedInventoryItem extends InventoryItem {
+  discarded_at: string;
+  discarded_by: "player" | "cleanup";
+  discard_reason: string;
+}
+
 export interface InventoryProjection {
   items: InventoryItem[];
+  /** Newest first. Older servers leave it out. */
+  discarded?: DiscardedInventoryItem[];
   currency_copper: number;
   currency: { gold: number; silver: number; copper: number };
   state_version: number;

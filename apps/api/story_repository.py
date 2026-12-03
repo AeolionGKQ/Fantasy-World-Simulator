@@ -164,6 +164,10 @@ INVENTORY_CURATION_JOB = "inventory_curation"
 CURATION_JOBS = (MEMORY_CURATION_JOB, INVENTORY_CURATION_JOB)
 # Items a cleanup never discards, whatever the model says: rewards from the regional quests.
 PROTECTED_ITEM_PREFIX = "regional.reward."
+# Bookkeeping for discarded items; never part of what the GM reads. discarded_item_ids is an
+# earlier form (ids only) some test saves still carry.
+DISCARD_STATE_KEYS = ("discarded_items", "restored_item_ids", "discarded_item_ids")
+DISCARD_ENTRY_FIELDS = ("discarded_at", "discarded_by", "discard_reason")
 
 # Ignoring a quest from the quest tab: only an unanswered offer can be ignored, and it counts as declined.
 DISMISSED_STATUS = {"offered": "declined"}
@@ -493,12 +497,19 @@ class StoryRepository:
                 # Bonds the player deleted stay deleted (the GM never removes a bond itself).
                 for npc_id in set(base_state.get("bonds", {})) - set(state.get("bonds", {})):
                     del base_state["bonds"][npc_id]
-                # So do items the player (or the inventory cleanup) threw away.
-                discarded = list(state.get("discarded_item_ids", []))
-                if discarded:
-                    base_state["discarded_item_ids"] = discarded
-                    for item_id in discarded:
-                        base_state.get("inventory", {}).pop(item_id, None)
+                # So do items the player (or the inventory cleanup) threw away, and items the
+                # player brought back from the discarded list stay back.
+                for key in DISCARD_STATE_KEYS:
+                    if key in state:
+                        base_state[key] = copy.deepcopy(state[key])
+                    else:
+                        base_state.pop(key, None)
+                inventory = base_state.setdefault("inventory", {})
+                for item_id in set(state.get("discarded_items", {})) | set(state.get("discarded_item_ids", [])):
+                    inventory.pop(item_id, None)
+                for item_id in state.get("restored_item_ids", []):
+                    if item_id in state.get("inventory", {}) and item_id not in inventory:
+                        inventory[item_id] = copy.deepcopy(state["inventory"][item_id])
                 removed = self._removed_memory_ids(connection, save_id)
                 snapshot_memories = [item for item in frozen["memories"] if item.get("id") not in removed]
             else:
@@ -1052,7 +1063,10 @@ class StoryRepository:
         if kind == "character-state": return state["character"] | {"state_version": state["state_version"]}
         if kind == "inventory":
             copper = state["currency_copper"]
-            return {"items": list(state["inventory"].values()), "currency_copper": copper,
+            discarded = sorted(state.get("discarded_items", {}).values(),
+                               key=lambda item: item.get("discarded_at", ""), reverse=True)
+            return {"items": list(state["inventory"].values()), "discarded": discarded,
+                    "currency_copper": copper,
                     "currency": {"gold": copper // 10000, "silver": (copper % 10000) // 100,
                                  "copper": copper % 100}, "state_version": state["state_version"]}
         if kind == "quests":
@@ -1379,18 +1393,66 @@ class StoryRepository:
         return result
 
     @staticmethod
-    def _discard_items(state, item_ids):
-        """Takes items out of the inventory and remembers them, so a reshape does not bring them back."""
+    def _discard_items(state, item_ids, by, reasons=None):
+        """Moves items from the inventory to the discarded list (kept out of the GM context), from
+        which the player can bring them back; a reshape does not bring them back by itself."""
         removed = []
-        discarded = state.setdefault("discarded_item_ids", [])
+        discarded = state.setdefault("discarded_items", {})
+        now = utc_now()
         for item_id in item_ids:
             item = state.get("inventory", {}).pop(item_id, None)
             if item is None:
                 continue
             removed.append(item)
-            if item_id not in discarded:
-                discarded.append(item_id)
+            discarded[item_id] = {**item, "equipped": False, "discarded_at": now, "discarded_by": by,
+                                  "discard_reason": (reasons or {}).get(item_id, "")}
+            restored = state.get("restored_item_ids", [])
+            if item_id in restored:
+                restored.remove(item_id)
         return removed
+
+    def restore_item(self, save_id, item_id, body):
+        """The player brings a discarded item back into the inventory (unequipped)."""
+        self._validate_write(body, {"request_id", "expected_state_version"})
+        fingerprint = dumps({"item_id": item_id, "expected_state_version": body["expected_state_version"]})
+        scope = "item-restore:" + save_id
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            previous = connection.execute(
+                "SELECT response_json FROM mutation_requests WHERE scope=? AND request_id=?",
+                (scope, body["request_id"])).fetchone()
+            if previous:
+                stored = loads(previous["response_json"])
+                if stored["fingerprint"] != fingerprint:
+                    raise DomainError("IDEMPOTENCY_CONFLICT", "request_id已用于不同的物品操作", 409)
+                connection.commit(); return stored["result"]
+            state = self.initialize(save_id, connection)
+            if state["state_version"] != body["expected_state_version"]:
+                raise DomainError("STATE_VERSION_CONFLICT", "权威状态版本冲突", 409,
+                                  fields={"state_version": state["state_version"]})
+            self._ensure_memories_idle(connection, save_id)
+            entry = state.get("discarded_items", {}).pop(item_id, None)
+            if entry is None:
+                raise DomainError("DISCARDED_ITEM_NOT_FOUND", "已丢弃的物品不存在", 404)
+            if item_id in state.get("inventory", {}):
+                raise DomainError("ITEM_ALREADY_PRESENT", "背包里已有这件物品", 409)
+            item = {key: value for key, value in entry.items() if key not in DISCARD_ENTRY_FIELDS}
+            state.setdefault("inventory", {})[item_id] = item
+            restored = state.setdefault("restored_item_ids", [])
+            if item_id not in restored:
+                restored.append(item_id)
+            state["state_version"] += 1
+            now = utc_now()
+            connection.execute(
+                "UPDATE story_states SET state_version=?,state_json=?,updated_at=? WHERE save_id=?",
+                (state["state_version"], dumps(state), now, save_id))
+            result = {"save_id": save_id, "state_version": state["state_version"],
+                      "item_id": item_id, "name": item["name"], "restored": True}
+            connection.execute("INSERT INTO mutation_requests VALUES(?,?,?,?)",
+                               (scope, body["request_id"], dumps({"fingerprint": fingerprint,
+                                                                  "result": result}), now))
+            connection.commit()
+        return result
 
     def discard_item(self, save_id, item_id, body):
         """The player throws an item (the whole stack) away from the inventory tab."""
@@ -1414,7 +1476,7 @@ class StoryRepository:
             self._ensure_memories_idle(connection, save_id)
             if item_id not in state.get("inventory", {}):
                 raise DomainError("ITEM_NOT_FOUND", "物品不存在", 404)
-            item = self._discard_items(state, [item_id])[0]
+            item = self._discard_items(state, [item_id], "player")[0]
             state["state_version"] += 1
             now = utc_now()
             connection.execute(
@@ -1480,7 +1542,9 @@ class StoryRepository:
             details = {item["item_id"]: item for item in chosen}
             removed = [{"item_id": item["id"], "name": item["name"], "quantity": item.get("quantity", 1),
                         "category": details[item["id"]]["category"], "reason": details[item["id"]]["reason"]}
-                       for item in self._discard_items(state, list(details))]
+                       for item in self._discard_items(
+                           state, list(details), "cleanup",
+                           {item_id: entry["reason"] for item_id, entry in details.items()})]
             now = utc_now()
             if removed:
                 state["state_version"] += 1

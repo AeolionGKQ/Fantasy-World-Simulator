@@ -25,9 +25,9 @@ function failedJobNotice(job: NarrativeJob, showDetails: (job: NarrativeJob) => 
 /** What a finished inventory cleanup tells the player: the items it threw away, or that it kept everything. */
 function inventoryCurationNotice(job: NarrativeJob) {
   const removed = (job.result?.removed ?? []) as DiscardedItem[];
-  if (!removed.length) return "背包已整理，没有需要丢弃的物品。";
+  if (!removed.length) return "背包整理完成，未丢弃任何物品。";
   const names = removed.map((item) => item.quantity > 1 ? `${item.name} × ${item.quantity}` : item.name);
-  return `背包已整理，丢弃了 ${removed.length} 种物品：${names.join("、")}。`;
+  return `背包整理完成，丢弃了 ${removed.length} 种物品：${names.join("、")}。`;
 }
 
 export function useGameWorkspace(saveId: string) {
@@ -42,6 +42,8 @@ export function useGameWorkspace(saveId: string) {
   const [submittingState, setSubmittingState] = useState(false);
   const [submittingArc, setSubmittingArc] = useState(false);
   const [submittingMemory, setSubmittingMemory] = useState(false);
+  /** The last finished inventory cleanup of this save, shown on the inventory tab until closed. */
+  const [inventoryCuration, setInventoryCuration] = useState<NarrativeJob | null>(null);
   const [startingImage, setStartingImage] = useState(false);
   // The failed job whose 查看详情 dialog is open.
   const [failedJob, setFailedJob] = useState<NarrativeJob | null>(null);
@@ -196,6 +198,7 @@ export function useGameWorkspace(saveId: string) {
         notify(job.status === "succeeded"
           ? { tone: "info", text: job.type === "inventory_curation" ? inventoryCurationNotice(job) : removed ? `长期记忆已整理，移除了 ${removed} 条。` : "长期记忆已整理，没有需要移除的内容。" }
           : failedJobNotice(job, setFailedJob));
+        if (job.type === "inventory_curation" && job.status === "succeeded") setInventoryCuration(job);
         await refresh(true, token);
       } catch (reason) {
         if (!disposed && !pollController.signal.aborted && token === session.current) showProblem(reason);
@@ -406,5 +409,6 @@ export function useGameWorkspace(saveId: string) {
     submittingState, submittingArc, submittingMemory, startingImage, failedJob, setFailedJob,
     refresh, startStateJob, startArcJob, cancelJob, readJournalTurn, resolveStartPrerequisite,
     saveCharacterAdditional, startCuration, reloadMemories, startImageSession,
+    inventoryCuration, setInventoryCuration,
   };
 }
