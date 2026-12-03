@@ -420,6 +420,54 @@
     color: var(--muted);
   }
 
+  /* 整理背包 sits under the header, its note beside it, like 整理长期记忆. */
+  .inventory-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin: 16px 0 4px;
+  }
+
+  .inventory-actions .muted-copy {
+    font-size: var(--text-xs);
+  }
+
+  .inventory-actions > button {
+    flex: none;
+  }
+
+  /* Count and power, then the discard button, on the right of each row. */
+  .item-side {
+    flex: none;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .item-discard {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    margin-top: -4px;
+    color: var(--muted);
+  }
+
+  .item-discard:hover:not(:disabled) {
+    color: var(--danger);
+  }
+
+  .item-discard:disabled {
+    opacity: .4;
+    background: transparent;
+    cursor: not-allowed;
+  }
+
+  .item-discard svg {
+    width: 16px;
+    height: 16px;
+  }
+
   /* ---- Quests, story arcs and long-term memories (record lists) ---- */
   /* Rows inside a section use the dashed hairline and stop at the last row (see .plain-section). */
   .record-list > li,

@@ -76,8 +76,11 @@ export default function GameWorkspace() {
   if (game.problem && !data) return <div className="page game-page page-enter" key="problem"><ProblemPanel problem={game.problem} onRetry={() => void game.refresh()} /></div>;
   if (!data) return null;
   if (data.bootstrap.save_id !== saveId) return <LoadingGame />;
-  const memoryJob = data.story.active_memory_job ?? null;
-  const memoryBusy = game.submittingMemory || isNarrativeJobActive(memoryJob);
+  // One cleanup runs at a time, of memories or of the inventory; its type says which.
+  const curationJob = data.story.active_memory_job ?? null;
+  const memoryBusy = game.submittingMemory || isNarrativeJobActive(curationJob);
+  const memoryJob = curationJob?.type === "memory_curation" ? curationJob : null;
+  const inventoryJob = curationJob?.type === "inventory_curation" ? curationJob : null;
   // A memory cleanup changes what the next turn reads, so story actions wait for it.
   const stateBusy = game.submittingState || isNarrativeJobActive(data.story.active_job) || memoryBusy;
   const arcBusy = game.submittingArc || isNarrativeJobActive(data.story.active_arc_job);
@@ -114,7 +117,11 @@ export default function GameWorkspace() {
           />
         )}
         {tab === "character" && <CharacterPanel character={data.projections.character} catalog={data.catalog} editLocked={stateBusy} onSaveAdditional={game.saveCharacterAdditional} />}
-        {tab === "inventory" && <InventoryPanel inventory={data.projections.inventory} />}
+        {tab === "inventory" && (
+          <InventoryPanel inventory={data.projections.inventory} saveId={saveId} stateVersion={data.story.state.state_version}
+            locked={stateBusy} curationJob={inventoryJob} onCurate={() => void game.startCuration("inventory")}
+            onDiscarded={(name) => { notify({ tone: "info", text: `已丢弃“${name}”。` }); void game.refresh(true); }} />
+        )}
         {tab === "quests" && (
           <QuestsPanel quests={data.projections.quests} saveId={saveId} stateVersion={data.story.state.state_version} locked={stateBusy}
             onDismissed={(quest) => { notify({ tone: "info", text: `已忽略任务“${quest.name}”。` }); void game.refresh(true); }} />
@@ -122,7 +129,7 @@ export default function GameWorkspace() {
         {tab === "journals" && <JournalsPanel items={data.projections.journals.items} onRead={(id) => void game.readJournalTurn(id)} />}
         {tab === "memory" && <MemoryPanel memory={data.projections.memory} memories={data.projections.memories.items} arcBusy={arcBusy} arcJob={data.story.active_arc_job} onMerge={(ids) => void game.startArcJob((version, signal) => api.mergeStoryArcs(saveId, version, ids, crypto.randomUUID(), signal))} onRebuild={() => void game.startArcJob((version, signal) => api.createStoryArc(saveId, version, crypto.randomUUID(), signal))}
           saveId={saveId} memoryBusy={memoryBusy} memoryJob={memoryJob} storyBusy={game.submittingState || isNarrativeJobActive(data.story.active_job)}
-          onCurate={() => void game.startMemoryCuration()} onMemoryDeleted={() => void game.reloadMemories()} />}
+          onCurate={() => void game.startCuration("memory")} onMemoryDeleted={() => void game.reloadMemories()} />}
         {tab === "bonds" && (
           <BondsPanel items={data.projections.bonds.items} saveId={saveId} stateVersion={data.story.state.state_version} locked={stateBusy}
             onDeleted={(bond) => { notify({ tone: "info", text: `已删除与“${bond.npc_name}”的羁绊。` }); void game.refresh(true); }} />
