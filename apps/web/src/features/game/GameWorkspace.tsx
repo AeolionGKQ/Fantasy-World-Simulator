@@ -119,8 +119,12 @@ export default function GameWorkspace() {
         {tab === "character" && <CharacterPanel character={data.projections.character} catalog={data.catalog} editLocked={stateBusy} onSaveAdditional={game.saveCharacterAdditional} />}
         {tab === "inventory" && (
           <InventoryPanel inventory={data.projections.inventory} saveId={saveId} stateVersion={data.story.state.state_version}
-            locked={stateBusy} curationJob={inventoryJob} onCurate={() => void game.startCuration("inventory")}
-            onDiscarded={(name) => { notify({ tone: "info", text: `已丢弃“${name}”。` }); void game.refresh(true); }} />
+            locked={stateBusy} curationJob={inventoryJob}
+            curationResult={game.inventoryCuration?.save_id === saveId ? game.inventoryCuration : null}
+            onDismissResult={() => game.setInventoryCuration(null)}
+            onCurate={() => { game.setInventoryCuration(null); void game.startCuration("inventory"); }}
+            onDiscarded={(name) => { notify({ tone: "info", text: `已丢弃“${name}”，可在背包页最下方恢复。` }); void game.refresh(true); }}
+            onRestored={(name) => { notify({ tone: "info", text: `已恢复“${name}”，它回到了背包里。` }); void game.refresh(true); }} />
         )}
         {tab === "quests" && (
           <QuestsPanel quests={data.projections.quests} saveId={saveId} stateVersion={data.story.state.state_version} locked={stateBusy}

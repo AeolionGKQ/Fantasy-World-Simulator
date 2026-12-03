@@ -335,6 +335,11 @@ export const api = {
       `/api/saves/${encodeURIComponent(saveId)}/inventory/${encodeURIComponent(itemId)}/discard`, {
         method: "POST", body: { request_id: requestId, expected_state_version: expectedStateVersion },
       }),
+  restoreItem: (saveId: string, itemId: string, expectedStateVersion: number, requestId: string) =>
+    request<{ save_id: string; state_version: number; item_id: string; name: string; restored: true }>(
+      `/api/saves/${encodeURIComponent(saveId)}/inventory/${encodeURIComponent(itemId)}/restore`, {
+        method: "POST", body: { request_id: requestId, expected_state_version: expectedStateVersion },
+      }),
   deleteBond: (saveId: string, npcId: string, expectedStateVersion: number, requestId: string) =>
     request<{ save_id: string; state_version: number; npc_id: string; removed: true }>(
       `/api/saves/${encodeURIComponent(saveId)}/bonds/${encodeURIComponent(npcId)}/delete`, {

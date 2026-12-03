@@ -872,10 +872,36 @@ class ReleaseApiTest(unittest.TestCase):
         job = self.request("POST", f"/api/saves/{self.save_id}/turns/{turn_id}/reshape",
                            {"request_id": "discard-reshape", "expected_state_version": 3, "guidance": "换个说法"}, 202)
         self.assertEqual("succeeded", self.wait_job(self.save_id, job["id"])["status"])
-        sent = json.loads(self.provider.messages[-1][1]["content"])["authoritative_state"]["inventory"]
-        self.assertNotIn("item.rag", sent)
-        self.assertIn("item.ticket", sent)
+        sent_state = json.loads(self.provider.messages[-1][1]["content"])["authoritative_state"]
+        self.assertNotIn("item.rag", sent_state["inventory"])
+        self.assertIn("item.ticket", sent_state["inventory"])
+        self.assertNotIn("discarded_items", sent_state)  # the discarded list never reaches the GM
         self.assertNotIn("item.rag", self.inventory_ids())
+        discarded = self.request("GET", f"/api/saves/{self.save_id}/inventory")["discarded"]
+        self.assertEqual([("item.rag", "破布", 3, "player")],
+                         [(item["id"], item["name"], item["quantity"], item["discarded_by"]) for item in discarded])
+        self.assert_round_trip()
+
+        # A turn while it is discarded, then the player restores it: from then on the GM sees it again,
+        # and reshaping that turn (a state from before the restore) keeps it back.
+        version = self.request("GET", f"/api/saves/{self.save_id}/story")["state"]["state_version"]
+        self.play("turn", "while-discarded", version, action="继续前进", option_id=None)
+        restore = f"/api/saves/{self.save_id}/inventory/item.rag/restore"
+        result = self.request("POST", restore, {"request_id": "restore-rag", "expected_state_version": version + 1})
+        self.assertEqual((version + 2, "破布", True), (result["state_version"], result["name"], result["restored"]))
+        self.assertEqual("DISCARDED_ITEM_NOT_FOUND", self.request("POST", restore, {
+            "request_id": "restore-again", "expected_state_version": version + 2}, 404)["error"]["code"])
+        inventory = self.request("GET", f"/api/saves/{self.save_id}/inventory")
+        self.assertIn("item.rag", {item["id"] for item in inventory["items"]})
+        self.assertEqual([], inventory["discarded"])
+        turn_id = self.request("GET", f"/api/saves/{self.save_id}/story")["latest_turn"]["id"]
+        self.provider.responses.append(gm_response("reshape"))
+        job = self.request("POST", f"/api/saves/{self.save_id}/turns/{turn_id}/reshape",
+                           {"request_id": "restore-reshape", "expected_state_version": version + 2,
+                            "guidance": "换个说法"}, 202)
+        self.assertEqual("succeeded", self.wait_job(self.save_id, job["id"])["status"])
+        self.assertIn("item.rag", json.loads(self.provider.messages[-1][1]["content"])["authoritative_state"]["inventory"])
+        self.assertIn("item.rag", self.inventory_ids())
         self.assert_round_trip()
 
     def test_inventory_cleanup_discards_what_the_model_names_but_keeps_gear_and_rewards(self):
@@ -901,6 +927,9 @@ class ReleaseApiTest(unittest.TestCase):
                            "reason": "旅程已结束"}], done["result"]["removed"])
         self.assertEqual({"item.rag", "item.sword", "item.potion", "regional.reward.lilia_soul_necklace"},
                          self.inventory_ids())
+        discarded = self.request("GET", f"/api/saves/{self.save_id}/inventory")["discarded"]
+        self.assertEqual([("item.ticket", "cleanup", "旅程已结束")],
+                         [(item["id"], item["discarded_by"], item["discard_reason"]) for item in discarded])
         view = self.request("GET", f"/api/saves/{self.save_id}/story")
         self.assertEqual(2, view["state"]["state_version"])
         system, dynamic = self.provider.messages[-1][0]["content"], json.loads(self.provider.messages[-1][1]["content"])

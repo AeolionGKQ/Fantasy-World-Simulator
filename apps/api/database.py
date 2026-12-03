@@ -3156,13 +3156,25 @@ class Database:
                     "narration", "time", "location", "character", "inventory", "currency_copper",
                     "quests", "regional_quests", "bonds", "reputations", "locations",
                     "location_statuses", "npcs", "world_flags"}
-        # discarded_item_ids came later (items the player threw away); older exports lack it.
-        if (not isinstance(state, dict) or set(state) - {"discarded_item_ids"} != required or
+        # The discarded-item bookkeeping came later; older exports lack it.
+        optional = {"discarded_items", "restored_item_ids", "discarded_item_ids"}
+        if (not isinstance(state, dict) or set(state) - optional != required or
                 state.get("schema_version") != "story-state/1"):
             raise DomainError("IMPORT_INVALID", "story state schema无效")
-        discarded = state.get("discarded_item_ids", [])
-        if (not isinstance(discarded, list) or len(discarded) > 100000 or
-                any(not isinstance(item, str) or not item or len(item) > 300 for item in discarded)):
+        for key in ("restored_item_ids", "discarded_item_ids"):
+            ids = state.get(key, [])
+            if (not isinstance(ids, list) or len(ids) > 100000 or
+                    any(not isinstance(item, str) or not item or len(item) > 300 for item in ids)):
+                raise DomainError("IMPORT_INVALID", "已丢弃物品记录无效")
+        discarded = state.get("discarded_items", {})
+        if (not isinstance(discarded, dict) or len(discarded) > 100000 or any(
+                not isinstance(key, str) or not key or len(key) > 300 or not isinstance(item, dict) or
+                item.get("id") != key or not isinstance(item.get("name"), str) or
+                type(item.get("quantity")) is not int or item["quantity"] < 1 or
+                not isinstance(item.get("discarded_at", ""), str) or
+                item.get("discarded_by") not in {"player", "cleanup"} or
+                not isinstance(item.get("discard_reason", ""), str)
+                for key, item in discarded.items())):
             raise DomainError("IMPORT_INVALID", "已丢弃物品记录无效")
         if type(state.get("state_version")) is not int or state["state_version"] < 0:
             raise DomainError("IMPORT_INVALID", "story state版本无效")

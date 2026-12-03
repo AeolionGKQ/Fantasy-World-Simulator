@@ -25,6 +25,8 @@ const problemMessages: Record<string, string> = {
   INVENTORY_CURATION_ACTIVE: "背包正在整理，完成后就能继续。",
   NO_ITEMS_TO_CURATE: "背包里还没有物品，不需要整理。",
   ITEM_NOT_FOUND: "这件物品已经不在背包里了。",
+  DISCARDED_ITEM_NOT_FOUND: "这件物品已经不在已丢弃列表里了。",
+  ITEM_ALREADY_PRESENT: "背包里已经有这件物品了。",
   MEMORY_NOT_FOUND: "这条长期记忆已经不在了，请刷新后再看。",
   CHARACTER_DEAD: "角色已经死亡，这份存档的冒险已经结束。可以用“重塑命运”改写最近一段剧情。",
   OPENING_ALREADY_EXISTS: "故事开场已经生成，请重新载入并继续冒险。",
