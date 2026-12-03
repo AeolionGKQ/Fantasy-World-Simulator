@@ -8,7 +8,7 @@ from pathlib import Path
 try:
     from .canonical_npcs import canonical_npc_catalog
     from .contract_registry import contract_from_documents
-    from .narrative_contract import (ACADEMY_GUIDES, AGE_DELTA_LIMIT, ATTRIBUTE_DELTA_LIMIT,
+    from .narrative_contract import (ACADEMY_GUIDES, readable_item_source, AGE_DELTA_LIMIT, ATTRIBUTE_DELTA_LIMIT,
                                      BOND_IMPACT_LIMITS, REGIONAL_COMPLETION_NODES, regional_node_status,
                                      INVENTORY_CURATION_CONTRACT, MEMORY_CURATION_CONTRACT,
                                      MODIFIER_SEVERITY_SHARE,
@@ -19,7 +19,7 @@ try:
 except ImportError:
     from canonical_npcs import canonical_npc_catalog
     from contract_registry import contract_from_documents
-    from narrative_contract import (ACADEMY_GUIDES, AGE_DELTA_LIMIT, ATTRIBUTE_DELTA_LIMIT,
+    from narrative_contract import (ACADEMY_GUIDES, readable_item_source, AGE_DELTA_LIMIT, ATTRIBUTE_DELTA_LIMIT,
                                     BOND_IMPACT_LIMITS, REGIONAL_COMPLETION_NODES, regional_node_status,
                                     INVENTORY_CURATION_CONTRACT, MEMORY_CURATION_CONTRACT,
                                     MODIFIER_SEVERITY_SHARE,
@@ -646,6 +646,8 @@ class ContentRegistry:
         # Discarded items are out of the story until the player restores one.
         for key in ("discarded_items", "restored_item_ids", "discarded_item_ids"):
             prompt_state.pop(key, None)
+        for item in prompt_state.get("inventory", {}).values():
+            item["source"] = readable_item_source(item.get("source"), state)
         prompt_state["regional_quests"] = {
             quest_id: quest for quest_id, quest in prompt_state.get("regional_quests", {}).items()
             if quest_id in visible_quest_ids

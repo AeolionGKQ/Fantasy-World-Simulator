@@ -851,6 +851,25 @@ class ReleaseApiTest(unittest.TestCase):
                                (json.dumps(state, ensure_ascii=False), self.save_id))
             connection.commit()
 
+    def test_world_quest_rewards_from_older_saves_show_a_readable_source(self):
+        # Older saves stored the quest id (regional_main.…) as the source of a world quest reward.
+        self.play("opening", "source-opening", 0, guidance="")
+        self.seed_inventory()
+        db = self.server.app_context.database
+        with db.connect() as connection:
+            state = json.loads(connection.execute("SELECT state_json FROM story_states WHERE save_id=?",
+                                                  (self.save_id,)).fetchone()["state_json"])
+            state["inventory"]["regional.reward.lilia_soul_necklace"]["source"] = "regional_main.mia_day_out"
+            connection.execute("UPDATE story_states SET state_json=? WHERE save_id=?",
+                               (json.dumps(state, ensure_ascii=False), self.save_id))
+            connection.commit()
+        items = {item["id"]: item for item in self.request("GET", f"/api/saves/{self.save_id}/inventory")["items"]}
+        self.assertEqual("世界任务““米娅”的一日出行”奖励", items["regional.reward.lilia_soul_necklace"]["source"])
+        self.assertEqual("测试", items["item.ticket"]["source"])  # other sources are left as they are
+        self.play("turn", "source-turn", 1, action="继续前进", option_id=None)
+        sent = json.loads(self.provider.messages[-1][1]["content"])["authoritative_state"]["inventory"]
+        self.assertEqual("世界任务““米娅”的一日出行”奖励", sent["regional.reward.lilia_soul_necklace"]["source"])
+
     def inventory_ids(self):
         return {item["id"] for item in self.request("GET", f"/api/saves/{self.save_id}/inventory")["items"]}
 
