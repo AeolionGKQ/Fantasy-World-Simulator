@@ -181,6 +181,16 @@
     white-space: pre-wrap;
   }
 
+  /* **重点** in the story: bold with a soft marker stroke under the lower half of the line. */
+  .story-body strong {
+    font-weight: 700;
+    background: linear-gradient(transparent 58%, var(--warning-soft) 58%);
+  }
+
+  .story-body em {
+    font-style: italic;
+  }
+
   /* Death ends the story: shown in place of the suggested actions. */
   .story-ending,
   .story-actions > section.story-ending,
