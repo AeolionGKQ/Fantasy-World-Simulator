@@ -7,6 +7,7 @@ import { usePresence } from "../../../components/usePresence";
 import { useSlidingIndicator } from "../../../components/useSlidingIndicator";
 import type { CharacterState, StartPrerequisiteResolution, StoryView, Turn, WorldCatalog } from "../../../types";
 import { isNarrativeJobActive, isStoryReadOnly, visibleAuthoritativeChanges } from "../helpers";
+import { renderInline } from "../richText";
 import { JobPanel } from "./JobPanel";
 import { StartPrerequisitePanel } from "./StartPrerequisitePanel";
 import { StoryVitals } from "./StoryVitals";
@@ -101,7 +102,7 @@ export function StoryPanel({ story, turns, viewedTurn, busy, catalog, resources,
           </div>
           <StoryVitals resources={resources} />
         </header>
-        <div className="story-body">{storyParagraphs(turn.body).map((paragraph, index) => <p key={`${turn.id}-${index}`} style={stagger(index + 1)}>{paragraph}</p>)}</div>
+        <div className="story-body">{storyParagraphs(turn.body).map((paragraph, index) => <p key={`${turn.id}-${index}`} style={stagger(index + 1)}>{renderInline(paragraph)}</p>)}</div>
         {notes.length > 0 && <section className="gm-warnings" aria-label="叙事提示"><h3>GM 提示</h3>{notes.map((note) => <p key={note}>{note}</p>)}</section>}
         {displayedChanges.length > 0 && (
           <details className="changes" open style={stagger(11)}>
