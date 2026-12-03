@@ -892,6 +892,24 @@ def _update_bond_profile(result, bond, proposal, canonical_npcs, changes):
     return bond
 
 
+def regional_reward_source(quest_name):
+    """The source shown for an item a world quest hands out."""
+    return f"世界任务“{quest_name}”奖励"
+
+
+def readable_item_source(source, state):
+    """Items from world quests saved before the source was written for people carry the quest id
+    (regional_main.…); show the quest's name instead."""
+    if isinstance(source, str) and source.startswith("regional_main."):
+        quest = state.get("regional_quests", {}).get(source) or {}
+        return regional_reward_source(quest.get("name") or "地区主线")
+    return source
+
+
+def with_readable_item_sources(items, state):
+    return [{**item, "source": readable_item_source(item.get("source"), state)} for item in items]
+
+
 def _contains_any(text, terms):
     return any(term in text for term in terms)
 
@@ -1514,7 +1532,8 @@ def adjudicate(state, response, canonical_locations, regional_quest_ids,
                         item = {"id": reward["id"], "name": reward["name"],
                                 "description": reward["description"], "quantity": 1,
                                 "power": 0, "power_class": "ordinary", "power_basis": "",
-                                "equipped": False, "source": quest_id}
+                                "equipped": False,
+                                "source": regional_reward_source(current.get("name") or quest_id)}
                         result["inventory"][reward["id"]] = item
                         receipts.append(("regional-reward:item:" + reward["id"], "item", item))
                         changes.append(_change("item", reward["id"], None, item, "地区任务固定奖励",

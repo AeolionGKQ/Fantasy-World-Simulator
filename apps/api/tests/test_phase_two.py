@@ -1358,6 +1358,8 @@ class ContentTest(unittest.TestCase):
                             {quest["id"]}, {quest["id"]: {"context_eligibility": "persistent_active"}},
                             {"action": "交还潮音珠"}, {quest["id"]: quest})
         self.assertIn("regional.reward.memory_bottle", result["state"]["inventory"])
+        self.assertEqual("世界任务“遗失的潮音”奖励",
+                         result["state"]["inventory"]["regional.reward.memory_bottle"]["source"])
         self.assertIn("canon.npc.lumia_seir", result["state"]["bonds"])
         self.assertTrue(result["state"]["world_flags"]["lumia_recognizes_player"])
         self.assertTrue(any(key.startswith("regional-reward:") for key, _, _ in result["receipts"]))

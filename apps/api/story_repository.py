@@ -12,7 +12,7 @@ try:
                                    load_revision_manifest)
     from .database import DomainError, dumps, loads, new_id, normalize_narration, utc_now
     from .location_graph import canonical_location_map
-    from .narrative_contract import (REPUTATION_KEYS, ContractError, adjudicate,
+    from .narrative_contract import (REPUTATION_KEYS, ContractError, adjudicate, with_readable_item_sources,
                                      bond_level, receipt_hash, reputation_level)
 except ImportError:
     from catalog import EXP_THRESHOLDS, NARRATION, POWER_BY_RANK
@@ -20,7 +20,7 @@ except ImportError:
                                   load_revision_manifest)
     from database import DomainError, dumps, loads, new_id, normalize_narration, utc_now
     from location_graph import canonical_location_map
-    from narrative_contract import (REPUTATION_KEYS, ContractError, adjudicate,
+    from narrative_contract import (REPUTATION_KEYS, ContractError, adjudicate, with_readable_item_sources,
                                      bond_level, receipt_hash, reputation_level)
 
 
@@ -1065,7 +1065,8 @@ class StoryRepository:
             copper = state["currency_copper"]
             discarded = sorted(state.get("discarded_items", {}).values(),
                                key=lambda item: item.get("discarded_at", ""), reverse=True)
-            return {"items": list(state["inventory"].values()), "discarded": discarded,
+            return {"items": with_readable_item_sources(state["inventory"].values(), state),
+                    "discarded": with_readable_item_sources(discarded, state),
                     "currency_copper": copper,
                     "currency": {"gold": copper // 10000, "silver": (copper % 10000) // 100,
                                  "copper": copper % 100}, "state_version": state["state_version"]}
