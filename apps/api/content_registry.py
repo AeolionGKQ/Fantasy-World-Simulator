@@ -10,7 +10,8 @@ try:
     from .contract_registry import contract_from_documents
     from .narrative_contract import (ACADEMY_GUIDES, AGE_DELTA_LIMIT, ATTRIBUTE_DELTA_LIMIT,
                                      BOND_IMPACT_LIMITS, REGIONAL_COMPLETION_NODES, regional_node_status,
-                                     MEMORY_CURATION_CONTRACT, MODIFIER_SEVERITY_SHARE,
+                                     INVENTORY_CURATION_CONTRACT, MEMORY_CURATION_CONTRACT,
+                                     MODIFIER_SEVERITY_SHARE,
                                      ORDINARY_EQUIPMENT_SHARE, RANK_UP_RESOURCE_GROWTH,
                                      REPUTATION_IMPACT_LIMITS)
     from .location_graph import (LOCATION_GRAPH_VERSION, location_catalog,
@@ -20,7 +21,8 @@ except ImportError:
     from contract_registry import contract_from_documents
     from narrative_contract import (ACADEMY_GUIDES, AGE_DELTA_LIMIT, ATTRIBUTE_DELTA_LIMIT,
                                     BOND_IMPACT_LIMITS, REGIONAL_COMPLETION_NODES, regional_node_status,
-                                    MEMORY_CURATION_CONTRACT, MODIFIER_SEVERITY_SHARE,
+                                    INVENTORY_CURATION_CONTRACT, MEMORY_CURATION_CONTRACT,
+                                    MODIFIER_SEVERITY_SHARE,
                                     ORDINARY_EQUIPMENT_SHARE, RANK_UP_RESOURCE_GROWTH,
                                     REPUTATION_IMPACT_LIMITS)
     from location_graph import (LOCATION_GRAPH_VERSION, location_catalog,
@@ -268,6 +270,30 @@ def memory_curation_policy():
     encoded = json.dumps(policy, ensure_ascii=True, separators=(",", ":")).replace(
         "<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     return "\n<RUNTIME_MEMORY_CURATION_POLICY_JSON>\n" + encoded + "\n</RUNTIME_MEMORY_CURATION_POLICY_JSON>\n"
+
+
+INVENTORY_CURATION_POLICY_VERSION = "inventory-curation-policy/1"
+
+
+# Jobs whose reply format the program defines itself rather than a save's frozen documents.
+PROGRAM_CONTRACTS = {"memory_curation": MEMORY_CURATION_CONTRACT,
+                     "inventory_curation": INVENTORY_CURATION_CONTRACT}
+
+
+def inventory_curation_policy():
+    """Rules for the player-started inventory tidy-up job."""
+    policy = {"priority": "mandatory", "version": INVENTORY_CURATION_POLICY_VERSION, "rules": [
+        "本次任务是整理背包：逐件审阅authoritative_state.inventory中的物品，结合story_arcs、early_summaries、recent_full_turns、long_term_memories与authoritative_state判断哪些已经明显没有用处，不写剧情",
+        "used_up：已经用完、耗尽、损坏报废，或剧情中已经交出、吃掉、用掉却仍留在背包里的物品",
+        "obsolete：只为已经结束的任务或事件服务、之后明显再也用不上的物品，如已完成委托的凭证、已过期的通行证或票据",
+        "useless：明显无用的杂物、垃圾或毫无价值的零碎",
+        "只丢弃明显已经没有用处的物品；拿不准时一律保留，宁可少丢也不要误丢",
+        "以下物品必须保留：已装备的物品；可以出售或交换的财物；武器、防具、饰品、工具与制作材料；仍可能派上用场的消耗品（药剂、食物、卷轴等）；进行中任务需要的物品；任务奖励、NPC赠礼、纪念品与其他有剧情或情感意义的物品",
+        "item_id只能填写authoritative_state.inventory中已有的物品ID，每件最多出现一次；只能整件丢弃，不能新增、改写物品或减少数量",
+    ]}
+    encoded = json.dumps(policy, ensure_ascii=True, separators=(",", ":")).replace(
+        "<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    return "\n<RUNTIME_INVENTORY_CURATION_POLICY_JSON>\n" + encoded + "\n</RUNTIME_INVENTORY_CURATION_POLICY_JSON>\n"
 
 
 def state_rules_policy(state, contract):
@@ -621,8 +647,8 @@ class ContentRegistry:
             quest_id: quest for quest_id, quest in prompt_state.get("regional_quests", {}).items()
             if quest_id in visible_quest_ids
         }
-        contract = (MEMORY_CURATION_CONTRACT if contract_kind == "memory_curation" else
-                    contract_from_documents(contract_kind, source_documents))
+        contract = PROGRAM_CONTRACTS.get(contract_kind) or contract_from_documents(
+            contract_kind, source_documents)
         address_directive = player_address_directive(state)
         # The player's 破甲提示词 opens the system prompt exactly as typed; empty adds nothing.
         system_parts = [jailbreak_prompt] if jailbreak_prompt else []
@@ -632,6 +658,8 @@ class ContentRegistry:
             system_parts.append(story_arc_policy((action or {}).get("action_type")))
         if contract_kind == "memory_curation":
             system_parts.append(memory_curation_policy())
+        if contract_kind == "inventory_curation":
+            system_parts.append(inventory_curation_policy())
         if contract_kind == "gm_turn":
             location_policy = {
                 "priority": "mandatory",
@@ -814,6 +842,8 @@ class ContentRegistry:
             manifest["state_rules_policy_version"] = STATE_RULES_POLICY_VERSION
         elif contract_kind == "memory_curation":
             manifest["memory_curation_policy_version"] = MEMORY_CURATION_POLICY_VERSION
+        elif contract_kind == "inventory_curation":
+            manifest["inventory_curation_policy_version"] = INVENTORY_CURATION_POLICY_VERSION
         else:
             manifest["story_arc_policy_version"] = STORY_ARC_POLICY_VERSION
         if jailbreak_prompt:

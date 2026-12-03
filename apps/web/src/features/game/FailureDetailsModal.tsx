@@ -7,6 +7,7 @@ import type { NarrativeJob, NarrativeJobFailureAttempt, NarrativeJobFailureDetai
 const jobNames: Record<NarrativeJobType, string> = {
   opening: "开场剧情", turn: "剧情推进", intervene: "干预剧情", reshape: "重塑命运",
   turns_to_arc: "整理故事弧", arcs_to_arc: "压缩故事弧", memory_curation: "整理长期记忆",
+  inventory_curation: "整理背包",
 };
 
 const responseLabel = (attempt: NarrativeJobFailureAttempt) =>

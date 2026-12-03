@@ -1811,6 +1811,43 @@ MEMORY_CURATION_CONTRACT = {
 }
 
 
+INVENTORY_CURATION_CATEGORIES = ("used_up", "obsolete", "useless")
+INVENTORY_CURATION_CONTRACT = {
+    "kind": "inventory_curation", "version": "inventory-curation/1",
+    "text": ("只返回一个符合JSON Schema的JSON对象，不要输出解释、代码围栏或其他文字。"
+             "schema_version固定为inventory-curation/1。remove列出需要丢弃的背包物品，每项填写："
+             "item_id为authoritative_state.inventory中的物品ID；category为used_up（已用完、耗尽、损坏或已交出）、"
+             "obsolete（只为已结束的任务或事件服务，之后用不上）或useless（明显无用的杂物）；"
+             "reason用一句话说明丢弃依据。没有需要丢弃的物品时remove返回空数组。"),
+    "schema": {
+        "type": "object", "additionalProperties": False, "required": ["schema_version", "remove"],
+        "properties": {
+            "schema_version": {"type": "string", "const": "inventory-curation/1"},
+            "remove": {"type": "array", "items": {
+                "type": "object", "additionalProperties": False,
+                "required": ["item_id", "category", "reason"],
+                "properties": {
+                    "item_id": {"type": "string", "minLength": 1, "maxLength": 300},
+                    "category": {"type": "string", "enum": list(INVENTORY_CURATION_CATEGORIES)},
+                    "reason": {"type": "string", "maxLength": 500},
+                }}},
+        },
+    },
+}
+
+
+def validate_inventory_curation(value, contract=None):
+    try:
+        validate_json_schema(value, (contract or INVENTORY_CURATION_CONTRACT)["schema"])
+    except ValueError as exc:
+        raise ContractError(str(exc)) from None
+    ids = [item["item_id"] for item in value["remove"]]
+    if len(ids) != len(set(ids)):
+        raise ContractError("同一物品只能丢弃一次")
+    return {"remove": [{"item_id": item["item_id"], "category": item["category"],
+                        "reason": item["reason"].strip()} for item in value["remove"]]}
+
+
 def validate_memory_curation(value, contract=None):
     try:
         validate_json_schema(value, (contract or MEMORY_CURATION_CONTRACT)["schema"])

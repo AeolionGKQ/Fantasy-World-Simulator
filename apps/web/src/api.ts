@@ -326,6 +326,15 @@ export const api = {
     request<NarrativeJob>(`/api/saves/${encodeURIComponent(saveId)}/memory-curations`, {
       method: "POST", signal, body: { request_id: requestId, expected_state_version: expectedStateVersion },
     }),
+  startInventoryCuration: (saveId: string, expectedStateVersion: number, requestId: string = crypto.randomUUID(), signal?: AbortSignal) =>
+    request<NarrativeJob>(`/api/saves/${encodeURIComponent(saveId)}/inventory-curations`, {
+      method: "POST", signal, body: { request_id: requestId, expected_state_version: expectedStateVersion },
+    }),
+  discardItem: (saveId: string, itemId: string, expectedStateVersion: number, requestId: string) =>
+    request<{ save_id: string; state_version: number; item_id: string; name: string; removed: true }>(
+      `/api/saves/${encodeURIComponent(saveId)}/inventory/${encodeURIComponent(itemId)}/discard`, {
+        method: "POST", body: { request_id: requestId, expected_state_version: expectedStateVersion },
+      }),
   deleteBond: (saveId: string, npcId: string, expectedStateVersion: number, requestId: string) =>
     request<{ save_id: string; state_version: number; npc_id: string; removed: true }>(
       `/api/saves/${encodeURIComponent(saveId)}/bonds/${encodeURIComponent(npcId)}/delete`, {

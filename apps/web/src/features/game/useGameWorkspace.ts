@@ -5,7 +5,7 @@ import { useNotify } from "../../app/notice";
 import { scrollIntoViewIfAbove } from "../../app/scroll";
 import { runViewTransition, useAppNavigate } from "../../app/viewTransition";
 import { playerProblemMessage } from "../../playerCopy";
-import type { ApiProblem, NarrativeJob, StartPrerequisiteResolution, Turn } from "../../types";
+import type { ApiProblem, DiscardedItem, NarrativeJob, StartPrerequisiteResolution, Turn } from "../../types";
 import { getAllGameData, type GameData } from "./gameData";
 import { gameTabs, type GameTab } from "./gameTabs";
 import { isNarrativeJobActive, narrativeJobMessage, refreshedViewedTurn } from "./helpers";
@@ -22,6 +22,14 @@ function failedJobNotice(job: NarrativeJob, showDetails: (job: NarrativeJob) => 
  * Game session state for one save. Every async action captures a session token and the
  * requested save id so responses that arrive after a save switch are dropped.
  */
+/** What a finished inventory cleanup tells the player: the items it threw away, or that it kept everything. */
+function inventoryCurationNotice(job: NarrativeJob) {
+  const removed = (job.result?.removed ?? []) as DiscardedItem[];
+  if (!removed.length) return "背包已整理，没有需要丢弃的物品。";
+  const names = removed.map((item) => item.quantity > 1 ? `${item.name} × ${item.quantity}` : item.name);
+  return `背包已整理，丢弃了 ${removed.length} 种物品：${names.join("、")}。`;
+}
+
 export function useGameWorkspace(saveId: string) {
   const navigate = useAppNavigate();
   const [data, setData] = useState<GameData | null>(null);
@@ -186,7 +194,7 @@ export function useGameWorkspace(saveId: string) {
         }
         const removed = job.result?.removed_count ?? 0;
         notify(job.status === "succeeded"
-          ? { tone: "info", text: removed ? `长期记忆已整理，移除了 ${removed} 条。` : "长期记忆已整理，没有需要移除的内容。" }
+          ? { tone: "info", text: job.type === "inventory_curation" ? inventoryCurationNotice(job) : removed ? `长期记忆已整理，移除了 ${removed} 条。` : "长期记忆已整理，没有需要移除的内容。" }
           : failedJobNotice(job, setFailedJob));
         await refresh(true, token);
       } catch (reason) {
@@ -240,18 +248,20 @@ export function useGameWorkspace(saveId: string) {
     } finally { if (token === session.current) setSubmittingArc(false); }
   };
 
-  const startMemoryCuration = async () => {
+  /** Start a player-started cleanup: long-term memories or the inventory. One runs at a time. */
+  const startCuration = async (kind: "memory" | "inventory") => {
     if (!data || submittingMemory || isNarrativeJobActive(data.story.active_memory_job ?? null)) return;
     const token = session.current;
     const requestedId = saveId;
     setSubmittingMemory(true);
     try {
-      const job = await api.startMemoryCuration(requestedId, data.story.state.state_version);
+      const job = await (kind === "inventory" ? api.startInventoryCuration : api.startMemoryCuration)(
+        requestedId, data.story.state.state_version);
       if (token !== session.current || job.save_id !== requestedId) return;
       setData((current) => current && current.bootstrap.save_id === requestedId
         ? { ...current, story: { ...current.story, active_memory_job: job, can_act: false, can_open: false, can_reshape: false } }
         : current);
-      notify({ tone: "info", text: "正在整理长期记忆，完成前暂时不能推进剧情。" });
+      notify({ tone: "info", text: kind === "inventory" ? "正在整理背包，完成前暂时不能推进剧情。" : "正在整理长期记忆，完成前暂时不能推进剧情。" });
     } catch (reason) {
       if (token !== session.current) return;
       showProblem(reason);
@@ -395,6 +405,6 @@ export function useGameWorkspace(saveId: string) {
     data, tab, setTab, selectTab, viewedTurn, setViewedTurn, showTurn, loading, problem,
     submittingState, submittingArc, submittingMemory, startingImage, failedJob, setFailedJob,
     refresh, startStateJob, startArcJob, cancelJob, readJournalTurn, resolveStartPrerequisite,
-    saveCharacterAdditional, startMemoryCuration, reloadMemories, startImageSession,
+    saveCharacterAdditional, startCuration, reloadMemories, startImageSession,
   };
 }

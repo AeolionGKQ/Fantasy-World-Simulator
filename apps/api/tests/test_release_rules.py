@@ -834,6 +834,101 @@ class ReleaseApiTest(unittest.TestCase):
             "POST", f"/api/saves/{self.save_id}/memory-curations",
             {"request_id": "wait-second", "expected_state_version": 1}, 409)["error"]["code"])
 
+    def seed_inventory(self):
+        """Puts a known set of items in the save's current state."""
+        def item(item_id, name, equipped=False, quantity=1):
+            return {"id": item_id, "name": name, "description": "", "quantity": quantity, "power": 0,
+                    "power_class": "ordinary", "power_basis": "", "equipped": equipped, "source": "测试"}
+        items = [item("item.ticket", "过期的车票"), item("item.rag", "破布", quantity=3),
+                 item("item.sword", "旅行短剑", equipped=True), item("item.potion", "治疗药水", quantity=2),
+                 item("regional.reward.lilia_soul_necklace", "莉莉娅的护魂项链")]
+        db = self.server.app_context.database
+        with db.connect() as connection:
+            row = connection.execute("SELECT state_json FROM story_states WHERE save_id=?", (self.save_id,)).fetchone()
+            state = json.loads(row["state_json"])
+            state["inventory"] = {entry["id"]: entry for entry in items}
+            connection.execute("UPDATE story_states SET state_json=? WHERE save_id=?",
+                               (json.dumps(state, ensure_ascii=False), self.save_id))
+            connection.commit()
+
+    def inventory_ids(self):
+        return {item["id"] for item in self.request("GET", f"/api/saves/{self.save_id}/inventory")["items"]}
+
+    def test_player_can_discard_an_item_and_it_stays_discarded(self):
+        self.play("opening", "discard-opening", 0, guidance="")
+        self.seed_inventory()
+        self.play("turn", "discard-turn", 1, action="继续前进", option_id=None)
+        path = lambda key: f"/api/saves/{self.save_id}/inventory/{key}/discard"
+        body = {"request_id": "discard-rag", "expected_state_version": 2}
+        result = self.request("POST", path("item.rag"), body)
+        self.assertEqual((3, "破布", True), (result["state_version"], result["name"], result["removed"]))
+        self.assertEqual(result, self.request("POST", path("item.rag"), body))  # the same request replays
+        self.assertEqual("ITEM_NOT_FOUND", self.request("POST", path("item.rag"), {
+            "request_id": "discard-again", "expected_state_version": 3}, 404)["error"]["code"])
+        self.assertNotIn("item.rag", self.inventory_ids())
+        # Reshaping the last turn rewinds to before it, but the item stays gone, for the GM too.
+        turn_id = self.request("GET", f"/api/saves/{self.save_id}/story")["latest_turn"]["id"]
+        self.provider.responses.append(gm_response("reshape"))
+        job = self.request("POST", f"/api/saves/{self.save_id}/turns/{turn_id}/reshape",
+                           {"request_id": "discard-reshape", "expected_state_version": 3, "guidance": "换个说法"}, 202)
+        self.assertEqual("succeeded", self.wait_job(self.save_id, job["id"])["status"])
+        sent = json.loads(self.provider.messages[-1][1]["content"])["authoritative_state"]["inventory"]
+        self.assertNotIn("item.rag", sent)
+        self.assertIn("item.ticket", sent)
+        self.assertNotIn("item.rag", self.inventory_ids())
+        self.assert_round_trip()
+
+    def test_inventory_cleanup_discards_what_the_model_names_but_keeps_gear_and_rewards(self):
+        self.play("opening", "tidy-opening", 0, guidance="")
+        self.seed_inventory()
+        path = f"/api/saves/{self.save_id}/inventory-curations"
+        # Two answers naming an item that is not there fail the job, like any other model job.
+        bad = {"schema_version": "inventory-curation/1",
+               "remove": [{"item_id": "item.ghost", "category": "useless", "reason": "不存在"}]}
+        self.provider.responses.extend([bad, bad])
+        job = self.request("POST", path, {"request_id": "tidy-bad", "expected_state_version": 1}, 202)
+        failed = self.wait_job(self.save_id, job["id"])
+        self.assertEqual(("failed", "MODEL_OUTPUT_FORMAT"), (failed["status"], failed["error"]["code"]))
+        self.assertEqual(5, len(self.inventory_ids()))
+        self.provider.responses.append({"schema_version": "inventory-curation/1", "remove": [
+            {"item_id": "item.ticket", "category": "obsolete", "reason": "旅程已结束"},
+            {"item_id": "item.sword", "category": "useless", "reason": "误判"},
+            {"item_id": "regional.reward.lilia_soul_necklace", "category": "obsolete", "reason": "误判"}]})
+        job = self.request("POST", path, {"request_id": "tidy-ok", "expected_state_version": 1}, 202)
+        done = self.wait_job(self.save_id, job["id"])
+        self.assertEqual("succeeded", done["status"])
+        self.assertEqual([{"item_id": "item.ticket", "name": "过期的车票", "quantity": 1, "category": "obsolete",
+                           "reason": "旅程已结束"}], done["result"]["removed"])
+        self.assertEqual({"item.rag", "item.sword", "item.potion", "regional.reward.lilia_soul_necklace"},
+                         self.inventory_ids())
+        view = self.request("GET", f"/api/saves/{self.save_id}/story")
+        self.assertEqual(2, view["state"]["state_version"])
+        system, dynamic = self.provider.messages[-1][0]["content"], json.loads(self.provider.messages[-1][1]["content"])
+        self.assertIn("RUNTIME_INVENTORY_CURATION_POLICY_JSON", system)
+        self.assertIn("inventory-curation-policy/1", system)
+        self.assertIn("item.ticket", dynamic["authoritative_state"]["inventory"])
+        self.assert_round_trip()
+
+    def test_inventory_cleanup_and_story_turns_wait_for_each_other(self):
+        self.play("opening", "tidy-wait-opening", 0, guidance="")
+        self.seed_inventory()
+        story = self.server.app_context.story
+        job, created = story.create_inventory_curation_job(self.save_id, {"request_id": "tidy-wait",
+                                                                          "expected_state_version": 1})
+        self.assertTrue(created)  # left queued: nothing schedules it
+        view = self.request("GET", f"/api/saves/{self.save_id}/story")
+        self.assertEqual((job["id"], "inventory_curation", False),
+                         (view["active_memory_job"]["id"], view["active_memory_job"]["type"], view["can_act"]))
+        for method, path, body in (
+                ("POST", "turns", {"request_id": "tidy-turn", "expected_state_version": 1, "action": "继续",
+                                   "option_id": None}),
+                ("POST", "inventory/item.rag/discard", {"request_id": "tidy-discard", "expected_state_version": 1}),
+                ("POST", "memory-curations", {"request_id": "tidy-memory", "expected_state_version": 1}),
+                ("POST", "inventory-curations", {"request_id": "tidy-second", "expected_state_version": 1})):
+            with self.subTest(path=path):
+                self.assertEqual("INVENTORY_CURATION_ACTIVE", self.request(
+                    method, f"/api/saves/{self.save_id}/{path}", body, 409)["error"]["code"])
+
     def test_scene_image_can_draw_an_earlier_turn(self):
         self.play("opening", "image-opening", 0, guidance="")
         self.play("turn", "image-turn", 1, [self.memory_candidate("外海商船上藏着走私货", "打听到三条消息")],

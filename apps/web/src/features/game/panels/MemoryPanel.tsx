@@ -66,7 +66,7 @@ export function MemoryPanel({ memory, memories, arcBusy, arcJob, onMerge, onRebu
             <p className="muted-copy">可以逐条删除，也可以让 GM 回顾全部记忆，剔除已经解决、过期或不重要的内容。</p>
           </div>
           <button className="secondary-button" type="button" disabled={locked || !memories.length} onClick={onCurate}>
-            {memoryBusy ? "正在整理长期记忆…" : "整理长期记忆"}
+            {memoryJob && isNarrativeJobActive(memoryJob) ? "正在整理长期记忆…" : "整理长期记忆"}
           </button>
         </div>
         {memoryJob && isNarrativeJobActive(memoryJob) && <JobPanel job={memoryJob} onCancel={() => undefined} cancellable={false} />}

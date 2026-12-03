@@ -629,7 +629,10 @@ export interface Turn {
   versions?: TurnVersion[];
 }
 
-export type NarrativeJobType = "opening" | "turn" | "intervene" | "reshape" | "turns_to_arc" | "arcs_to_arc" | "memory_curation";
+export type NarrativeJobType = "opening" | "turn" | "intervene" | "reshape" | "turns_to_arc" | "arcs_to_arc" | "memory_curation" | "inventory_curation";
+
+/** One item the inventory cleanup threw away. */
+export interface DiscardedItem { item_id: string; name: string; quantity: number; category: string; reason: string }
 
 export interface NarrativeJob {
   id: string;
@@ -640,7 +643,7 @@ export interface NarrativeJob {
   target_turn_id: string | null;
   status: JobStatus;
   error: ApiProblem | null;
-  result: { turn_id?: string; sequence?: number; state_version?: number; story_arc_id?: string; start_sequence?: number; end_sequence?: number; removed_count?: number } | null;
+  result: { turn_id?: string; sequence?: number; state_version?: number; story_arc_id?: string; start_sequence?: number; end_sequence?: number; removed_count?: number; removed?: unknown[] } | null;
   context_manifest: Record<string, unknown> | null;
   /** A failed job kept each rejected model reply; read them with getNarrativeJobFailureDetails. */
   has_failure_details?: boolean;

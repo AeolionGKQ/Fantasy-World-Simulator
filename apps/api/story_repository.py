@@ -159,6 +159,11 @@ ARC_FAILURE_WARNING_COUNT = 3
 # The player-started job that asks the model which long-term memories to remove. It changes the
 # memories a story job reads, so the two never run at the same time.
 MEMORY_CURATION_JOB = "memory_curation"
+INVENTORY_CURATION_JOB = "inventory_curation"
+# Player-started cleanups: one at a time, and story actions wait for them.
+CURATION_JOBS = (MEMORY_CURATION_JOB, INVENTORY_CURATION_JOB)
+# Items a cleanup never discards, whatever the model says: rewards from the regional quests.
+PROTECTED_ITEM_PREFIX = "regional.reward."
 
 # Ignoring a quest from the quest tab: only an unanswered offer can be ignored, and it counts as declined.
 DISMISSED_STATUS = {"offered": "declined"}
@@ -322,10 +327,9 @@ class StoryRepository:
             if active:
                 raise DomainError("NARRATIVE_JOB_ACTIVE", "该存档已有活动叙事任务", 409,
                                   fields={"job_id": active["id"]}, retryable=True)
-            curating = self._active_job(connection, save_id, (MEMORY_CURATION_JOB,))
+            curating = self._active_job(connection, save_id, CURATION_JOBS)
             if curating:
-                raise DomainError("MEMORY_CURATION_ACTIVE", "长期记忆正在整理", 409,
-                                  fields={"job_id": curating["id"]}, retryable=True)
+                raise self._curation_active(curating)
             now, job_id = utc_now(), new_id()
             request_input = dict(body)
             request_input["action_type"] = job_type
@@ -489,6 +493,12 @@ class StoryRepository:
                 # Bonds the player deleted stay deleted (the GM never removes a bond itself).
                 for npc_id in set(base_state.get("bonds", {})) - set(state.get("bonds", {})):
                     del base_state["bonds"][npc_id]
+                # So do items the player (or the inventory cleanup) threw away.
+                discarded = list(state.get("discarded_item_ids", []))
+                if discarded:
+                    base_state["discarded_item_ids"] = discarded
+                    for item_id in discarded:
+                        base_state.get("inventory", {}).pop(item_id, None)
                 removed = self._removed_memory_ids(connection, save_id)
                 snapshot_memories = [item for item in frozen["memories"] if item.get("id") not in removed]
             else:
@@ -1229,7 +1239,8 @@ class StoryRepository:
                 "SELECT * FROM narrative_jobs WHERE save_id=? AND status IN ('queued','running','cancel_requested') "
                 "AND job_type IN ('turns_to_arc','arcs_to_arc') ORDER BY created_at LIMIT 1",
                 (save_id,)).fetchone()
-            active_memory = self._active_job(connection, save_id, (MEMORY_CURATION_JOB,))
+            # Either cleanup (memories or inventory); its type tells which.
+            active_memory = self._active_job(connection, save_id, CURATION_JOBS)
         idle = active is None and active_memory is None
         return {"state": state, "latest_turn": latest, "active_job": self._job_row(active) if active else None,
                 "active_arc_job": self._job_row(active_arc) if active_arc else None,
@@ -1250,16 +1261,23 @@ class StoryRepository:
         return {row["memory_id"] for row in connection.execute(
             "SELECT memory_id FROM memory_removals WHERE save_id=?", (save_id,)).fetchall()}
 
+    @staticmethod
+    def _curation_active(job):
+        if job["job_type"] == INVENTORY_CURATION_JOB:
+            return DomainError("INVENTORY_CURATION_ACTIVE", "背包正在整理", 409,
+                               fields={"job_id": job["id"]}, retryable=True)
+        return DomainError("MEMORY_CURATION_ACTIVE", "长期记忆正在整理", 409,
+                           fields={"job_id": job["id"]}, retryable=True)
+
     def _ensure_memories_idle(self, connection, save_id):
         """Story jobs and curation read numbered memories; nothing may remove one under them."""
         story_job = self._active_job(connection, save_id, STATE_JOB_TYPES)
         if story_job:
             raise DomainError("NARRATIVE_JOB_ACTIVE", "该存档已有活动叙事任务", 409,
                               fields={"job_id": story_job["id"]}, retryable=True)
-        curating = self._active_job(connection, save_id, (MEMORY_CURATION_JOB,))
+        curating = self._active_job(connection, save_id, CURATION_JOBS)
         if curating:
-            raise DomainError("MEMORY_CURATION_ACTIVE", "长期记忆正在整理", 409,
-                              fields={"job_id": curating["id"]}, retryable=True)
+            raise self._curation_active(curating)
 
     def delete_memory(self, save_id, memory_id):
         """The player removes one long-term memory; a later reshape does not bring it back."""
@@ -1359,6 +1377,122 @@ class StoryRepository:
                                                                   "result": result}), now))
             connection.commit()
         return result
+
+    @staticmethod
+    def _discard_items(state, item_ids):
+        """Takes items out of the inventory and remembers them, so a reshape does not bring them back."""
+        removed = []
+        discarded = state.setdefault("discarded_item_ids", [])
+        for item_id in item_ids:
+            item = state.get("inventory", {}).pop(item_id, None)
+            if item is None:
+                continue
+            removed.append(item)
+            if item_id not in discarded:
+                discarded.append(item_id)
+        return removed
+
+    def discard_item(self, save_id, item_id, body):
+        """The player throws an item (the whole stack) away from the inventory tab."""
+        self._validate_write(body, {"request_id", "expected_state_version"})
+        fingerprint = dumps({"item_id": item_id, "expected_state_version": body["expected_state_version"]})
+        scope = "item-discard:" + save_id
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            previous = connection.execute(
+                "SELECT response_json FROM mutation_requests WHERE scope=? AND request_id=?",
+                (scope, body["request_id"])).fetchone()
+            if previous:
+                stored = loads(previous["response_json"])
+                if stored["fingerprint"] != fingerprint:
+                    raise DomainError("IDEMPOTENCY_CONFLICT", "request_id已用于不同的物品操作", 409)
+                connection.commit(); return stored["result"]
+            state = self.initialize(save_id, connection)
+            if state["state_version"] != body["expected_state_version"]:
+                raise DomainError("STATE_VERSION_CONFLICT", "权威状态版本冲突", 409,
+                                  fields={"state_version": state["state_version"]})
+            self._ensure_memories_idle(connection, save_id)
+            if item_id not in state.get("inventory", {}):
+                raise DomainError("ITEM_NOT_FOUND", "物品不存在", 404)
+            item = self._discard_items(state, [item_id])[0]
+            state["state_version"] += 1
+            now = utc_now()
+            connection.execute(
+                "UPDATE story_states SET state_version=?,state_json=?,updated_at=? WHERE save_id=?",
+                (state["state_version"], dumps(state), now, save_id))
+            result = {"save_id": save_id, "state_version": state["state_version"],
+                      "item_id": item_id, "name": item["name"], "removed": True}
+            connection.execute("INSERT INTO mutation_requests VALUES(?,?,?,?)",
+                               (scope, body["request_id"], dumps({"fingerprint": fingerprint,
+                                                                  "result": result}), now))
+            connection.commit()
+        return result
+
+    def create_inventory_curation_job(self, save_id, body):
+        self._validate_write(body, {"request_id", "expected_state_version"})
+        fingerprint = dumps({"expected_state_version": body["expected_state_version"]})
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            state = self.initialize(save_id, connection)
+            previous = connection.execute("SELECT * FROM narrative_jobs WHERE save_id=? AND request_id=?",
+                                          (save_id, body["request_id"])).fetchone()
+            if previous:
+                if previous["request_fingerprint"] != fingerprint or previous["job_type"] != INVENTORY_CURATION_JOB:
+                    raise DomainError("IDEMPOTENCY_CONFLICT", "request_id已用于不同请求", 409)
+                connection.commit(); return self._job_row(previous), False
+            if state["state_version"] != body["expected_state_version"]:
+                raise DomainError("STATE_VERSION_CONFLICT", "权威状态版本冲突", 409,
+                                  fields={"state_version": state["state_version"]})
+            self._ensure_memories_idle(connection, save_id)
+            if not state.get("inventory"):
+                raise DomainError("NO_ITEMS_TO_CURATE", "背包里没有物品需要整理", 409)
+            now, job_id = utc_now(), new_id()
+            connection.execute(INSERT_NARRATIVE_JOB,
+                               (job_id, save_id, body["request_id"], fingerprint, INVENTORY_CURATION_JOB,
+                                state["state_version"], None, "queued",
+                                dumps({"action_type": INVENTORY_CURATION_JOB}), None, None, None, None, 0, now, now))
+            row = connection.execute("SELECT * FROM narrative_jobs WHERE id=?", (job_id,)).fetchone()
+            connection.commit()
+        return self._job_row(row), True
+
+    def complete_inventory_curation(self, claimed, response):
+        save_id, job_id = claimed["job"]["save_id"], claimed["job"]["id"]
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            job = connection.execute("SELECT * FROM narrative_jobs WHERE id=? AND save_id=?",
+                                     (job_id, save_id)).fetchone()
+            if job and job["status"] == "cancel_requested":
+                connection.execute("UPDATE narrative_jobs SET status='cancelled',updated_at=? WHERE id=?",
+                                   (utc_now(), job_id)); connection.commit(); return "cancelled"
+            if not job or job["status"] != "running":
+                connection.rollback(); return job["status"] if job else "missing"
+            state = self._state_row(connection.execute(
+                "SELECT * FROM story_states WHERE save_id=?", (save_id,)).fetchone())
+            inventory = state.get("inventory", {})
+            unknown = [item["item_id"] for item in response["remove"] if item["item_id"] not in inventory]
+            if unknown:
+                connection.rollback()
+                raise ContractError("丢弃的item_id不在当前背包中：" + "、".join(unknown))
+            # Equipped gear and regional quest rewards stay, whatever the model said.
+            chosen = [item for item in response["remove"]
+                      if not inventory[item["item_id"]].get("equipped") and
+                      not item["item_id"].startswith(PROTECTED_ITEM_PREFIX)]
+            details = {item["item_id"]: item for item in chosen}
+            removed = [{"item_id": item["id"], "name": item["name"], "quantity": item.get("quantity", 1),
+                        "category": details[item["id"]]["category"], "reason": details[item["id"]]["reason"]}
+                       for item in self._discard_items(state, list(details))]
+            now = utc_now()
+            if removed:
+                state["state_version"] += 1
+                connection.execute(
+                    "UPDATE story_states SET state_version=?,state_json=?,updated_at=? WHERE save_id=?",
+                    (state["state_version"], dumps(state), now, save_id))
+            result = {"removed_count": len(removed), "removed": removed,
+                      "state_version": state["state_version"]}
+            connection.execute("UPDATE narrative_jobs SET status='succeeded',result_json=?,updated_at=? WHERE id=?",
+                               (dumps(result), now, job_id))
+            connection.commit()
+        return "succeeded"
 
     def create_memory_curation_job(self, save_id, body):
         self._validate_write(body, {"request_id", "expected_state_version"})

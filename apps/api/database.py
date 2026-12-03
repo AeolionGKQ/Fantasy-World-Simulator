@@ -3156,8 +3156,14 @@ class Database:
                     "narration", "time", "location", "character", "inventory", "currency_copper",
                     "quests", "regional_quests", "bonds", "reputations", "locations",
                     "location_statuses", "npcs", "world_flags"}
-        if not isinstance(state, dict) or set(state) != required or state.get("schema_version") != "story-state/1":
+        # discarded_item_ids came later (items the player threw away); older exports lack it.
+        if (not isinstance(state, dict) or set(state) - {"discarded_item_ids"} != required or
+                state.get("schema_version") != "story-state/1"):
             raise DomainError("IMPORT_INVALID", "story state schema无效")
+        discarded = state.get("discarded_item_ids", [])
+        if (not isinstance(discarded, list) or len(discarded) > 100000 or
+                any(not isinstance(item, str) or not item or len(item) > 300 for item in discarded)):
+            raise DomainError("IMPORT_INVALID", "已丢弃物品记录无效")
         if type(state.get("state_version")) is not int or state["state_version"] < 0:
             raise DomainError("IMPORT_INVALID", "story state版本无效")
         if normalize_narration(state.get("narration")) is None:
